@@ -1,0 +1,99 @@
+{
+  "id": "llErrorHandler01",
+  "name": "LendLoop: error handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sign a request to LendLoop (n8n -> Convex) with HMAC-SHA256.\n// Signed message: `${timestamp}.${METHOD}.${path}.${body}`\nfunction signForLendLoop(method, path, body) {\n  const crypto = require('crypto');\n  const secret = $env.N8N_TO_LENDLOOP_SECRET;\n  const base = $env.LENDLOOP_CONVEX_SITE_URL;\n  if (!secret || !base) throw new Error('N8N_TO_LENDLOOP_SECRET and LENDLOOP_CONVEX_SITE_URL must be set');\n  const ts = Math.floor(Date.now() / 1000).toString();\n  const sig = crypto.createHmac('sha256', secret).update(`${ts}.${method}.${path}.${body}`).digest('hex');\n  return { url: base.replace(/\\/$/, '') + path, timestamp: ts, signature: `sha256=${sig}`, body };\n}\n\n// Report a failed run to LendLoop so it shows in the admin view, never silently.\nconst { execution = {}, workflow = {} } = $input.first().json;\nconst message = (execution.error && execution.error.message) || 'Unknown error';\nconst detail = `${workflow.name || 'Workflow'} failed at \"${execution.lastNodeExecuted || '?'}\": ${message}`.slice(0, 450);\nconsole.error(`[LendLoop automation error] ${detail}`);\nconst body = JSON.stringify({\n  idempotencyKey: `error:${workflow.id || 'unknown'}:${execution.id || Date.now()}`,\n  kind: 'workflow_error',\n  status: 'failed',\n  detail,\n});\nreturn [{ json: signForLendLoop('POST', '/n8n/automation-events', body) }];"
+      },
+      "id": "build-signed-error-report",
+      "name": "Build signed error report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}"
+      },
+      "id": "report-error-to-lendloop",
+      "name": "Report error to LendLoop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Build signed error report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signed error report": {
+      "main": [
+        [
+          {
+            "node": "Report error to LendLoop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

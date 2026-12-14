@@ -32,6 +32,14 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+!.env.n8n.example
+
+# local Convex backend data
+/.convex/
+
+# n8n local data (credentials, executions)
+/n8n-data/
 
 # vercel
 .vercel
